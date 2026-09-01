@@ -78,9 +78,17 @@ def launch_sidecar() -> None:
     log("sidecar лежал → запустил detached")
 
 
+EXPIRED_FLAG = HOME / "maxbridge" / "session-expired.flag"
+
+
 def main() -> int:
     if process_alive():
         return 0          # жив — тихо
+    if EXPIRED_FLAG.exists():
+        # Сессия MAX отозвана: перезапуск только плодил бы попытки входа,
+        # а серия запросов кода упирается в лимит MAX. Ждём ручного входа —
+        # oneoff-login.py удаляет флаг сам.
+        return 0
     launch_sidecar()
     return 0              # пустой stdout = тихий тик
 

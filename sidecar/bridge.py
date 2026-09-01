@@ -29,10 +29,34 @@ from aiohttp import web
 
 from pymax import Client, ExtraConfig
 
+
+class SessionExpired(RuntimeError):
+    """Сессия MAX недействительна — нужен ручной вход (oneoff-login.py)."""
+
+
+class NoInteractiveAuth:
+    """Auth-flow, который НИКОГДА не запрашивает SMS-код.
+
+    PyMax зовёт ``authenticate`` только когда сохранённой сессии нет (или её
+    сбросил relogin после отзыва токена). В фоне вводить код некому, а каждая
+    попытка — это запрос кода у MAX; серия таких запросов упирается в
+    ``error.limit.violate`` и рискует блокировкой номера. Поэтому вместо
+    авторизации мост честно падает, а войти можно только руками.
+    """
+
+    async def authenticate(self, app: object) -> None:  # noqa: ARG002, ANN401
+        raise SessionExpired(
+            "MAX отозвал сессию. Автоматический вход запрещён (риск лимита на "
+            "запрос кода). Войди руками: maxbridge/.venv/Scripts/python.exe "
+            "maxbridge/oneoff-login.py"
+        )
+
+
 HERE = Path(__file__).resolve().parent
 HERMES_HOME = HERE.parent
 CONFIG_PATH = HERE / "config.json"
 PENDING_PATH = HERE / "pending.json"
+EXPIRED_FLAG = HERE / "session-expired.flag"
 ENV_PATH = HERMES_HOME / ".env"
 
 logging.basicConfig(
@@ -109,7 +133,8 @@ class Bridge:
             phone=cfg["phone"],
             session_name=cfg.get("session_name", "session.db"),
             work_dir=str(HERE),
-            extra_config=ExtraConfig(reconnect=True, reconnect_delay=3.0),
+            auth_flow=NoInteractiveAuth(),
+            extra_config=ExtraConfig(reconnect=True, reconnect_delay=10.0),
         )
         self._http: aiohttp.ClientSession | None = None
 
@@ -413,6 +438,17 @@ class Bridge:
         await self.run_control()
         try:
             await self.client.start()  # слушает до закрытия, сам реконнектится
+        except SessionExpired as exc:
+            log.error("%s", exc)
+            # Стоп-флаг для watchdog: перезапуск не поможет, нужен ручной вход.
+            EXPIRED_FLAG.write_text(str(exc), encoding="utf-8")
+            if self.owner_chat and self.tg_token:
+                await self.push_telegram(
+                    "⚠️ MAX отозвал сессию — мост остановлен. Автовход отключён "
+                    "специально: повторные запросы кода упираются в лимит MAX.\n\n"
+                    "Войди руками: oneoff-login.py"
+                )
+            raise
         finally:
             if self._http:
                 await self._http.close()
@@ -433,6 +469,10 @@ async def main() -> int:
         await bridge.run()
     except asyncio.CancelledError:
         log.info("остановлено")
+    except SessionExpired:
+        # Уже залогировано и отправлено в Telegram. Ненулевой код, чтобы
+        # watchdog видел: это не сетевой сбой, перезапуск не поможет.
+        return 3
     return 0
 
 
