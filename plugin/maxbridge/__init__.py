@@ -27,6 +27,14 @@ def register(ctx) -> None:
         emoji="✉️",
     )
     ctx.register_tool(
+        name="max_send_photo",
+        toolset="maxbridge",
+        schema=tools.MAX_SEND_PHOTO_SCHEMA,
+        handler=tools.max_send_photo,
+        description="Отправить фото в MAX от имени пользователя",
+        emoji="📷",
+    )
+    ctx.register_tool(
         name="max_chats",
         toolset="maxbridge",
         schema=tools.MAX_CHATS_SCHEMA,

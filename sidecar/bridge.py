@@ -349,6 +349,43 @@ class Bridge:
             log.error("send failed: %s", exc)
             return web.json_response({"error": str(exc)}, status=500)
 
+    async def h_send_photo(self, req):
+        """Отправить фото в чат MAX. Тело: {chat_id, path, caption?}.
+
+        path — локальный путь (sidecar и Hermes на одной машине). Ограничение:
+        расширение из бел-списка и <=50 МБ — защита от случайной отправки мусора.
+        """
+        try:
+            data = await req.json()
+            chat_id = int(data["chat_id"])
+            path = Path(str(data["path"]))
+            caption = (str(data.get("caption") or "")).strip() or None
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"error": f"bad request: {exc}"}, status=400)
+        if not path.is_file():
+            return web.json_response({"error": f"файл не найден: {path}"}, status=400)
+        if path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+            return web.json_response(
+                {"error": f"неподдерживаемый формат: {path.suffix}"}, status=400
+            )
+        if path.stat().st_size > 50 * 1024 * 1024:
+            return web.json_response({"error": "файл больше 50 МБ"}, status=400)
+        try:
+            from pymax.files.photo import Photo
+
+            sent = await self.client.send_message(
+                chat_id=chat_id, text=caption, attachments=[Photo(path=str(path))]
+            )
+            pend = load_pending()
+            pend.pop(str(chat_id), None)
+            save_pending(pend)
+            mid = getattr(sent, "id", None)
+            log.info("← фото в %s: %s", chat_id, path.name)
+            return web.json_response({"ok": True, "message_id": mid})
+        except Exception as exc:  # noqa: BLE001
+            log.error("send_photo failed: %s", exc)
+            return web.json_response({"error": str(exc)}, status=500)
+
     async def h_chats(self, req):
         unread_only = req.query.get("unread_only", "1") not in ("0", "false", "no")
         try:
@@ -405,6 +442,7 @@ class Bridge:
         app.router.add_get("/health", self.h_health)
         app.router.add_get("/pending", self.h_pending)
         app.router.add_post("/send", self.h_send)
+        app.router.add_post("/send_photo", self.h_send_photo)
         app.router.add_get("/chats", self.h_chats)
         app.router.add_get("/history", self.h_history)
         runner = web.AppRunner(app)

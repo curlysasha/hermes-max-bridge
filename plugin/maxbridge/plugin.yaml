@@ -7,6 +7,7 @@ description: >
 author: Саша
 provides_tools:
   - max_reply
+  - max_send_photo
   - max_pending
   - max_chats
   - max_history

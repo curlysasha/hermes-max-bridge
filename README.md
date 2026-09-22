@@ -36,7 +36,7 @@ venv**. Поэтому:
 
 - **sidecar** (`sidecar/bridge.py`) живёт в собственном изолированном venv с PyMax,
   отдельным процессом. Держит постоянный WS к MAX, пушит входящие в Telegram, отдаёт
-  локальный HTTP-control (`/health`, `/pending`, `/chats`, `/history`, `/send`).
+  локальный HTTP-control (`/health`, `/pending`, `/chats`, `/history`, `/send`, `/send_photo`).
 - **плагин Hermes** (`plugin/maxbridge/`) живёт в venv Hermes, PyMax **не импортирует** —
   только ходит на localhost-control sidecar'а. Даёт агенту тулы и хук `pre_llm_call`.
 - **watchdog** (`scripts/maxbridge-watchdog.py`) — cron-задача Hermes (`--no-agent`,
@@ -63,6 +63,7 @@ venv**. Поэтому:
 |---|---|
 | `max_pending` | чаты, ждущие ответа |
 | `max_reply(chat_id, text)` | ответить в MAX от твоего имени |
+| `max_send_photo(chat_id, path, caption?)` | отправить фото в MAX от твоего имени (`.jpg/.png/.webp/.gif`, до 50 МБ, файл на той же машине) |
 | `max_chats(unread_only?)` | обзор непрочитанного / всех чатов |
 | `max_history(chat_id, count?)` | прочитать последние сообщения чата |
 

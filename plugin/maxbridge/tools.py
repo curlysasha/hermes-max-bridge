@@ -81,6 +81,34 @@ MAX_REPLY_SCHEMA = {
 }
 
 
+MAX_SEND_PHOTO_SCHEMA = {
+    "name": "max_send_photo",
+    "description": (
+        "Отправить ФОТО в чат MAX от имени пользователя. path — путь к файлу "
+        "(.jpg/.jpeg/.png/.webp/.gif, до 50 МБ) на этой же машине. caption — "
+        "необязательная подпись. Бери chat_id из max_pending/max_chats."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "chat_id": {
+                "type": "integer",
+                "description": "ID чата MAX",
+            },
+            "path": {
+                "type": "string",
+                "description": "Локальный путь к файлу фото",
+            },
+            "caption": {
+                "type": "string",
+                "description": "Необязательная подпись к фото",
+            },
+        },
+        "required": ["chat_id", "path"],
+    },
+}
+
+
 MAX_CHATS_SCHEMA = {
     "name": "max_chats",
     "description": (
@@ -118,6 +146,31 @@ MAX_HISTORY_SCHEMA = {
         "required": ["chat_id"],
     },
 }
+
+
+def max_send_photo(args: dict, **kwargs) -> str:
+    chat_id = args.get("chat_id")
+    path = (args.get("path") or "").strip()
+    caption = (args.get("caption") or "").strip()
+    if chat_id is None or not path:
+        return json.dumps({"error": "нужны chat_id (число) и path (файл фото)"})
+    try:
+        payload: dict = {"chat_id": int(chat_id), "path": path}
+        if caption:
+            payload["caption"] = caption
+        res = _post("/send_photo", payload, timeout=120)
+        return json.dumps(res, ensure_ascii=False)
+    except urllib.error.HTTPError as e:
+        try:
+            return json.dumps(json.loads(e.read().decode("utf-8")), ensure_ascii=False)
+        except Exception:  # noqa: BLE001
+            return json.dumps({"error": f"send_photo HTTP {e.code}"})
+    except urllib.error.URLError as e:
+        return json.dumps(
+            {"error": f"sidecar MAX недоступен ({e.reason}). Запущен ли maxbridge/bridge.py?"}
+        )
+    except Exception as e:  # noqa: BLE001
+        return json.dumps({"error": f"max_send_photo: {type(e).__name__}: {e}"})
 
 
 def max_chats(args: dict, **kwargs) -> str:
