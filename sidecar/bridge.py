@@ -271,7 +271,11 @@ class Bridge:
                 return
 
             chat = self.chat_meta(msg.chat_id)
-            is_group = bool(chat and (chat.is_group or chat.is_channel))
+            # У групп и каналов MAX id отрицательный. Одному кэшу верить нельзя:
+            # в нём только последние 50 чатов, а до on_start он пуст.
+            is_group = msg.chat_id < 0 or bool(
+                chat and (chat.is_group or chat.is_channel)
+            )
             if is_group and not self.notify_groups:
                 return
 
@@ -283,8 +287,9 @@ class Bridge:
                 return
 
             who = await self.sender_name(msg.sender)
-            if is_group and chat is not None:
-                label = f"{who} в «{chat.title or msg.chat_id}»"
+            if is_group:
+                title = getattr(chat, "title", None) or msg.chat_id
+                label = f"{who} в «{title}»"
             else:
                 label = who
             text = (msg.text or "").strip()
