@@ -261,6 +261,62 @@ class Bridge:
             log.error("sendPhoto fallback ошибка: %s", exc)
             return False
 
+    async def push_telegram_voice(self, audio, caption: str = "") -> bool:
+        """Переслать голосовое: скачать из MAX и залить в Telegram.
+
+        sendVoice принимает OGG/Opus, MP3 и M4A; если Telegram формат не взял,
+        шлём то же самое файлом. False — вызывающий отправит текстовую пометку.
+        """
+        url = getattr(audio, "url", None)
+        if not url:
+            log.warning("голосовое без url — переслать нечего")
+            return False
+        if not (self.tg_token and self.owner_chat):
+            log.error("нет TELEGRAM_BOT_TOKEN/owner — голосовое не отправить")
+            return False
+        assert self._http is not None
+        try:
+            async with self._http.get(url) as ir:
+                if ir.status != 200:
+                    log.error("не скачать голосовое из MAX (%s)", ir.status)
+                    return False
+                data = await ir.read()
+        except Exception as exc:  # noqa: BLE001
+            # Только тип: в тексте ошибки может оказаться подписанная ссылка.
+            log.error("не скачать голосовое из MAX: %s", type(exc).__name__)
+            return False
+        if data[:4] == b"OggS":
+            name, ctype = "voice.ogg", "audio/ogg"
+        elif data[4:8] == b"ftyp":
+            name, ctype = "voice.m4a", "audio/mp4"
+        elif data[:3] == b"ID3" or (
+            len(data) > 1 and data[0] == 0xFF and data[1] & 0xE6 == 0xE2
+        ):
+            name, ctype = "voice.mp3", "audio/mpeg"
+        else:
+            name, ctype = "voice.bin", "application/octet-stream"
+        log.info("голосовое: %s, %d байт", name, len(data))
+        methods = [("sendVoice", "voice"), ("sendDocument", "document")]
+        if name == "voice.bin":
+            methods = methods[1:]
+        for method, field in methods:
+            form = aiohttp.FormData()
+            form.add_field("chat_id", str(self.owner_chat))
+            if caption:
+                form.add_field("caption", caption[:1024])
+            form.add_field(field, data, filename=name, content_type=ctype)
+            api = f"https://api.telegram.org/bot{self.tg_token}/{method}"
+            try:
+                async with self._http.post(api, data=form) as r:
+                    if r.status == 200:
+                        return True
+                    log.warning("%s не прошёл (%s: %s)", method, r.status, (await r.text())[:200])
+            except Exception as exc:  # noqa: BLE001
+                # Ответ мог потеряться уже после доставки: не шлём второй раз файлом.
+                log.error("%s ошибка: %s", method, type(exc).__name__)
+                return False
+        return False
+
     # --- обработка входящего ---
     # PyMax-диспетчер зовёт callback(event, client) → принимаем оба аргумента.
     async def on_message(self, msg, client=None) -> None:
@@ -294,6 +350,7 @@ class Bridge:
                 label = who
             text = (msg.text or "").strip()
             photos = [a for a in attaches if _attach_type(a) == "PHOTO"]
+            voices = [a for a in attaches if _attach_type(a) == "AUDIO"]
 
             if photos:
                 caption = f"📨 MAX · {label}" + (f":\n{text}" if text else "")
@@ -303,6 +360,16 @@ class Bridge:
                         await self.push_telegram_photo(url, caption if i == 0 else "")
                 pend_text = text or "[фото]"
                 log.info("→ пуш(фото×%d): %s: %s", len(photos), label, (text or "")[:50])
+            elif voices:
+                caption = f"📨 MAX · {label}" + (f":\n{text}" if text else "")
+                for i, v in enumerate(voices):
+                    if not await self.push_telegram_voice(v, caption if i == 0 else ""):
+                        await self.push_telegram(
+                            f"📨 MAX · {label}: [голосовое — не удалось переслать, "
+                            "послушай в MAX]" + (f"\n{text}" if text else "")
+                        )
+                pend_text = text or "[голосовое]"
+                log.info("→ пуш(голосовое×%d): %s", len(voices), label)
             elif text:
                 await self.push_telegram(f"📨 MAX · {label}:\n{text}")
                 pend_text = text
