@@ -349,6 +349,15 @@ class Bridge:
             else:
                 label = who
             text = (msg.text or "").strip()
+            # У пересланного своих текста и вложений нет: они в link.message.
+            link = getattr(msg, "link", None)
+            link_type = getattr(link, "type", None)
+            link_type = str(getattr(link_type, "value", link_type) or "")
+            if link_type == "FORWARD" and not text and not attaches:
+                text = (link.message.text or "").strip()
+                attaches = list(link.message.attaches or [])
+                types = [_attach_type(a) for a in attaches]
+                label = f"{label} (переслано)"
             photos = [a for a in attaches if _attach_type(a) == "PHOTO"]
             voices = [a for a in attaches if _attach_type(a) == "AUDIO"]
 
@@ -375,7 +384,17 @@ class Bridge:
                 pend_text = text
                 log.info("→ пуш: %s: %s", label, text[:60])
             else:
-                kind = types[0].lower() if types else "вложение"
+                kind = types[0].lower() if types else "пустое сообщение, посмотри в MAX"
+                if not types:
+                    # Только структура, без содержимого: понять, что прислал MAX.
+                    log.warning(
+                        "пустое сообщение: type=%s status=%s link=%s поля=%s доп=%s",
+                        getattr(msg, "type", None),
+                        getattr(msg, "status", None),
+                        link_type or None,
+                        sorted(getattr(msg, "model_fields_set", ())),
+                        sorted(getattr(msg, "model_extra", None) or ()),
+                    )
                 await self.push_telegram(f"📨 MAX · {label}: [{kind}]")
                 pend_text = f"[{kind}]"
                 log.info("→ пуш(%s): %s", kind, label)
